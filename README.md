@@ -1,5 +1,4 @@
 # VEKTAR :: Volumetric Surgical Navigator
-
 [![Live Demo](https://img.shields.io/badge/LIVE_DEMO-LAUNCH_VEKTAR-ff5500?style=for-the-badge)](https://vvvdnt.github.io/vektar-surgical-navigator/)
 **Zero-hardware, browser-native touchless cranial imaging interface powered by real-time computer vision.**
 
