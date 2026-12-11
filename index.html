@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VEKTAR</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<style>
+* { box-sizing: border-box; }
+body {
+    margin: 0; height: 100vh; display: flex; overflow: hidden; user-select: none;
+    background: #000; color: #9a9a9a; font-family: 'Times New Roman', Times, serif;
+}
+#cam { width: 50%; position: relative; border-right: 1px solid #1a1a1a; }
+video { display: none; }
+#view {
+    width: 100%; height: 100%; object-fit: cover;
+    transform: scaleX(-1); filter: grayscale(1) contrast(1.1) brightness(.8);
+}
+#signal {
+    position: absolute; left: 28px; bottom: 24px;
+    font: 11px 'Courier New', monospace; letter-spacing: 2px; color: #fff;
+}
+#panel {
+    width: 50%; display: flex; flex-direction: column;
+    align-items: center; justify-content: space-between; padding: 32px 30px;
+}
+h1 {
+    margin: 0; color: #fff; font-size: 1.3rem; font-weight: 400;
+    letter-spacing: 10px; padding-left: 10px; text-align: center;
+}
+.sub {
+    font: 10px 'Courier New', monospace; letter-spacing: 3px;
+    margin-top: 8px; text-align: center;
+}
+#frame {
+    --s: min(480px, 55vh); width: var(--s); height: var(--s);
+    overflow: hidden; border: 1px solid #2a2a2a; background: #000;
+}
+#mri {
+    width: 100%; height: 100%; object-fit: contain;
+    transform-origin: center; transition: filter .3s;
+}
+.meta {
+    width: 100%; max-width: 480px; display: flex; justify-content: space-between;
+    font: 11px 'Courier New', monospace; letter-spacing: 1px;
+    border-top: 1px solid #1a1a1a; padding-top: 14px;
+}
+.meta b { color: #fff; font-weight: 400; }
+</style>
+</head>
+<body>
+
+<div id="cam">
+    <video id="video" autoplay playsinline></video>
+    <canvas id="view"></canvas>
+    <div id="signal">G-SIGNAL: STANDBY</div>
+</div>
+
+<div id="panel">
+    <div>
+        <h1>VEKTAR</h1>
+        <div class="sub">SURGICAL NAVIGATOR</div>
+    </div>
+    <div id="frame"><img id="mri" src="cosmos_406759264.gif" alt="Brain scan"></div>
+    <div class="meta">
+        <div>MAGNIFICATION: <b id="zoom">1.00x</b></div>
+        <div>COORD: <b id="pan">X:0 Y:0</b></div>
+        <div>PATIENT: <b>#8842-X</b></div>
+    </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), cv = $('view'), ctx = cv.getContext('2d');
+const mri = $('mri'), signal = $('signal'), zv = $('zoom'), pv = $('pan');
+
+const LINKS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+               [9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+const TIPS = [4, 8, 12, 16, 20];
+const LABEL = { PALM: 'PALM: FULL VIEW', PINCH: 'PINCH: INSPECT & PAN', FIST: 'FIST: CONTRAST LOCK' };
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+// Gesture thresholds are relative to hand size (so distance from the camera doesn't matter).
+// If pinch is hard to trigger, raise PINCH_ON. If fist triggers too easily, lower FIST_ON.
+const PINCH_ON = 0.28, PINCH_OFF = 0.45, FIST_ON = 1.3, FIST_OFF = 1.6;
+
+let gesture = 'PALM';
+let zoom = 1, tz = 1, px = 0, py = 0, tx = 0, ty = 0;
+
+function onResults(r) {
+    if (!video.videoWidth) return;
+    if (cv.width !== video.videoWidth) { cv.width = video.videoWidth; cv.height = video.videoHeight; }
+    const W = cv.width, H = cv.height;
+    ctx.drawImage(r.image, 0, 0, W, H);
+
+    const lm = r.multiHandLandmarks && r.multiHandLandmarks[0];
+    if (!lm) { signal.textContent = 'G-SIGNAL: NO TARGET IN FRAME'; return; }
+
+    const palm = dist(lm[0], lm[9]);
+    const pinchR = dist(lm[4], lm[8]) / palm;
+    const fistR = dist(lm[12], lm[0]) / palm;
+
+    gesture = fistR < (gesture === 'FIST' ? FIST_OFF : FIST_ON) ? 'FIST'
+            : pinchR < (gesture === 'PINCH' ? PINCH_OFF : PINCH_ON) ? 'PINCH'
+            : 'PALM';
+
+    const pinching = gesture === 'PINCH';
+    tz = pinching ? 4 : 1;
+    tx = pinching ? (0.5 - lm[9].x) * 800 : 0;
+    ty = pinching ? (lm[9].y - 0.5) * 800 : 0;
+
+    mri.style.filter = gesture === 'FIST' ? 'invert(1) contrast(150%)' : 'none';
+    signal.textContent = 'G-SIGNAL: ' + LABEL[gesture];
+
+    // hand overlay
+    const P = lm.map(p => ({ x: p.x * W, y: p.y * H }));
+    ctx.strokeStyle = '#fff'; ctx.fillStyle = '#fff'; ctx.lineWidth = 1.5; ctx.lineCap = 'round';
+    ctx.beginPath();
+    LINKS.forEach(([a, b]) => { ctx.moveTo(P[a].x, P[a].y); ctx.lineTo(P[b].x, P[b].y); });
+    ctx.stroke();
+    P.forEach((p, i) => {
+        ctx.beginPath(); ctx.arc(p.x, p.y, TIPS.includes(i) ? 4 : 2.5, 0, 7); ctx.fill();
+    });
+    if (pinching) {
+        ctx.lineWidth = 1; ctx.beginPath();
+        ctx.arc((P[4].x + P[8].x) / 2, (P[4].y + P[8].y) / 2, 24, 0, 7); ctx.stroke();
+    }
+}
+
+// ease the image toward its target zoom/pan
+(function loop() {
+    zoom += (tz - zoom) * 0.18; px += (tx - px) * 0.18; py += (ty - py) * 0.18;
+    mri.style.transform = `translate(${px}px, ${py}px) scale(${zoom})`;
+    zv.textContent = zoom.toFixed(2) + 'x';
+    pv.textContent = `X:${Math.round(px)} Y:${Math.round(py)}`;
+    requestAnimationFrame(loop);
+})();
+
+const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.7, minTrackingConfidence: 0.7 });
+hands.onResults(onResults);
+
+new Camera(video, {
+    onFrame: async () => { await hands.send({ image: video }); },
+    width: 1280, height: 720
+}).start();
+</script>
+</body>
+</html>
